@@ -28,6 +28,8 @@ APP = "/Applications/Claude.app/Contents/MacOS/Claude"
 LOGINS = Path.home() / ".claude-accounts"  # one login folder per account
 KEYCHAIN = "Claude Code-credentials"
 OAUTH_URL = "https://platform.claude.com/v1/oauth/token"
+USAGE_URL = "https://api.anthropic.com/api/oauth/usage"
+USAGE_TTL = 60
 OAUTH_CLIENT = "9d1c250a-e61b-44d9-88ed-5944d1962f5e"
 TOKEN_MARGIN = 60_000  # ms: refresh the token slightly early
 # Fields tied to one account: never copy them into another account.
@@ -312,34 +314,30 @@ def refresh_oauth(refresh_token):
         return json.loads(response.read().decode())
 
 
-def token(dirs, state_dir, uuid):
-    """Fresh access token for the account, used to swap the login in its chats."""
+def access_token(uuid, state_dir):
+    """Fresh access token for the account, or None when it has no usable login."""
     who = logins().get(uuid)
     if not who:
-        sys.exit("This account has no separate terminal login.")
-    creds, save = credential_store(who[0], uuid)
-    if creds is None:
-        sys.exit("Account login not found.")
+        return None
     state_dir.mkdir(parents=True, exist_ok=True)
     with open(state_dir / "oauth.lock", "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        again, again_save = credential_store(who[0], uuid)
-        if again is not None:
-            creds, save = again, again_save
+        creds, save = credential_store(who[0], uuid)
+        if creds is None:
+            return None
         oauth = creds.get("claudeAiOauth") or {}
         now = int(time.time() * 1000)
         if oauth.get("accessToken") and (oauth.get("expiresAt") or 0) - now > TOKEN_MARGIN:
-            print(json.dumps({"token": oauth["accessToken"], "expiresAt": oauth["expiresAt"]}))
-            return
+            return {"token": oauth["accessToken"], "expiresAt": oauth["expiresAt"]}
         if not oauth.get("refreshToken"):
-            sys.exit("Login expired and has no refresh token.")
+            return None
         try:
             fresh = refresh_oauth(oauth["refreshToken"])
-        except Exception as error:
-            sys.exit(f"Could not refresh the login: {error}")
+        except Exception:
+            return None
         access = fresh.get("access_token")
         if not access:
-            sys.exit("The server returned no new token.")
+            return None
         oauth["accessToken"] = access
         if fresh.get("refresh_token"):
             oauth["refreshToken"] = fresh["refresh_token"]
@@ -352,8 +350,82 @@ def token(dirs, state_dir, uuid):
                 save(creds)
             except OSError:
                 pass
-        print(json.dumps({"token": access, "expiresAt": oauth["expiresAt"]}))
+        return {"token": access, "expiresAt": oauth["expiresAt"]}
 
+
+def account_token(uuid, state_dir):
+    if os.environ.get("CLAUDE_CODE_ACCOUNT_UUID") == uuid:
+        token = os.environ.get("CLAUDE_CODE_OAUTH_TOKEN")
+        if token:
+            return token
+    result = access_token(uuid, state_dir)
+    return result["token"] if result else None
+
+
+def fetch_usage(token):
+    """Current limit windows for one account, straight from Anthropic."""
+    request = urllib.request.Request(USAGE_URL, headers={
+        "Authorization": f"Bearer {token}", "Accept": "application/json",
+        "User-Agent": "claude-cli/2.1.358 (external, cli)",
+    })
+    with urllib.request.urlopen(request, timeout=15, context=ssl_context()) as response:
+        data = json.loads(response.read().decode())
+    found = {}
+    for source, target in (("five_hour", "five"), ("seven_day", "seven")):
+        window = data.get(source) or {}
+        percent = window.get("utilization")
+        if percent is None:
+            continue
+        reset = None
+        if window.get("resets_at"):
+            reset = datetime.fromisoformat(window["resets_at"].replace("Z", "+00:00")).timestamp()
+        found[target] = {"percent": percent, "reset": reset}
+    return found
+
+
+def update_usage(state_dir, uuids):
+    """Cached per-account usage, fetched at most once a minute."""
+    path = state_dir / "usage.json"
+    cache = load(path) or {}
+    now = time.time()
+    stale = [u for u in uuids if now - (cache.get(u) or {}).get("at", 0) > USAGE_TTL]
+    if not stale:
+        return cache
+    state_dir.mkdir(parents=True, exist_ok=True)
+    with open(state_dir / "usage.lock", "a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return cache
+        cache = load(path) or {}
+        changed = False
+        for uuid in stale:
+            if now - (cache.get(uuid) or {}).get("at", 0) <= USAGE_TTL:
+                continue
+            token = account_token(uuid, state_dir)
+            if not token:
+                continue
+            try:
+                found = fetch_usage(token)
+            except Exception:
+                continue
+            if found:
+                found["at"] = now
+                cache[uuid] = found
+                changed = True
+        if changed:
+            save(path, cache)
+    return cache
+
+
+def usage_window(entry, now):
+    if not entry:
+        return None
+    reset = entry.get("reset")
+    if reset and now >= reset:
+        return {"percent": 0, "left": ""}
+    return {"percent": round(entry.get("percent") or 0),
+            "left": left(reset, now) if reset and reset > now else ""}
 
 def accounts(dirs, state_dir):
     """All known accounts; new ones are added automatically."""
@@ -504,14 +576,19 @@ def info(dirs, state_dir, session=None, is_cli=False):
     here = active(dirs)
     me = cli_account() if is_cli else profile_account(here)
     samples, limits = org_samples(dirs), load(state_dir / "limits.json") or {}
+    known = accounts(dirs, state_dir)
+    usage = update_usage(state_dir, list(known))
     result = []
-    for uuid, acc in accounts(dirs, state_dir).items():
+    for uuid, acc in known.items():
         row = samples.get(acc.get("org"), {"t": 0, "u": {}})
         saved, seen = limits.get(uuid, {}), row["t"] / 1000
+        cached = usage.get(uuid) or {}
         result.append({
             "id": uuid, "name": short_name(uuid, acc), "isCurrent": uuid == me,
-            "five": limit_window(row["u"].get("fh"), seen, saved.get("five_hour"), 5 * 3600, now),
-            "seven": limit_window(row["u"].get("sd"), seen, saved.get("seven_day"), 7 * 86400, now)})
+            "five": usage_window(cached.get("five"), now) or
+                    limit_window(row["u"].get("fh"), seen, saved.get("five_hour"), 5 * 3600, now),
+            "seven": usage_window(cached.get("seven"), now) or
+                     limit_window(row["u"].get("sd"), seen, saved.get("seven_day"), 7 * 86400, now)})
     result.sort(key=lambda a: not a["isCurrent"])  # current first
     data, owner = find_chat(dirs, state_dir, session) if session else (None, None)
     if data:
@@ -526,14 +603,9 @@ def info(dirs, state_dir, session=None, is_cli=False):
             "isFiled": bool(data) and is_filed(here, me, data["sessionId"])}
 
 
-def record(dirs, state_dir, text, session=None, is_cli=False):
-    """Limits of the account paying for this chat, with reset times."""
+def record(dirs, state_dir, text, is_cli=False):
+    """Limits the session reported, recorded on the signed-in account."""
     uuid = cli_account() if is_cli else profile_account(active(dirs))
-    data, owner = find_chat(dirs, state_dir, session) if session else (None, None)
-    if data:
-        owner = group_owner(active(dirs), data.get("sessionId"), account_names(dirs, state_dir)) or owner
-    if owner and owner != uuid and owner in logins():
-        uuid = owner
     if not uuid:
         return
     limits = load(state_dir / "limits.json") or {}
@@ -567,7 +639,7 @@ def main():
         return
     if args.command == "info":
         if args.limits:
-            record(dirs, args.state, args.limits, args.session, args.cli)
+            record(dirs, args.state, args.limits, args.cli)
         if args.sync:
             auto_sync(dirs, args.state)
         print(json.dumps(info(dirs, args.state, args.session, args.cli), ensure_ascii=False))
@@ -588,7 +660,10 @@ def main():
     if args.command == "token":
         if not args.target:
             sys.exit("Specify an account.")
-        token(dirs, args.state, args.target)
+        result = access_token(args.target, args.state)
+        if not result:
+            sys.exit("No usable login for this account.")
+        print(json.dumps(result))
         return
     if args.command == "chat":
         chat(dirs, args.state, args.target)
