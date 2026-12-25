@@ -35,6 +35,7 @@ test('draws both accounts, folds, and offers no switching', async ($, on) => {
     return { value: { content: [{ type: 'text', text: '{"id":"cg-1","kind":"manual"}' }] } } as never
   })
   on('clock.every', () => ({ deny: 'no timer in the test' }) as never)
+  on('env.get', (_, e) => ({ value: e.name === 'ACCOUNT_SWITCHER_ENABLE' ? '1' : undefined }) as never)
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
 
   for (const surface of ['desktop', 'terminal'] as const) {
