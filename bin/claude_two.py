@@ -474,6 +474,31 @@ def chat(dirs, state_dir, session):
     os.execvpe("claude", ["claude", "--resume", session], env)
 
 
+def group_owner(data_dir, session_id, by_name):
+    """Account named by the sidebar group this chat currently sits in."""
+    prefs = (load(data_dir / "claude_desktop_config.json") or {}).get("preferences", {})
+    scopes = prefs.get("epitaxyPrefs", {}).get("dframe-group-scopes", {})
+    for view in scopes.values():
+        group_id = view.get("assignments", {}).get(f"code:{session_id}")
+        if not group_id:
+            continue
+        for group in view.get("groups", []):
+            if group.get("id") == group_id:
+                name = (group.get("name") or "").strip().lower()
+                if name in by_name:
+                    return by_name[name]
+    return None
+
+
+def account_names(dirs, state_dir):
+    by_name = {}
+    for uuid, acc in accounts(dirs, state_dir).items():
+        if acc.get("email"):
+            by_name[acc["email"].split("@")[0].lower()] = uuid
+        by_name[short_name(uuid, acc).lower()] = uuid
+    return by_name
+
+
 def info(dirs, state_dir, session=None, is_cli=False):
     now = time.time()
     here = active(dirs)
@@ -489,6 +514,8 @@ def info(dirs, state_dir, session=None, is_cli=False):
             "seven": limit_window(row["u"].get("sd"), seen, saved.get("seven_day"), 7 * 86400, now)})
     result.sort(key=lambda a: not a["isCurrent"])  # current first
     data, owner = find_chat(dirs, state_dir, session) if session else (None, None)
+    if data:
+        owner = group_owner(here, data.get("sessionId"), account_names(dirs, state_dir)) or owner
     can_swap = bool(owner and owner != me and owner in logins())
     foreign = None
     name = {a["id"]: a["name"] for a in result}
@@ -503,6 +530,8 @@ def record(dirs, state_dir, text, session=None, is_cli=False):
     """Limits of the account paying for this chat, with reset times."""
     uuid = cli_account() if is_cli else profile_account(active(dirs))
     data, owner = find_chat(dirs, state_dir, session) if session else (None, None)
+    if data:
+        owner = group_owner(active(dirs), data.get("sessionId"), account_names(dirs, state_dir)) or owner
     if owner and owner != uuid and owner in logins():
         uuid = owner
     if not uuid:
