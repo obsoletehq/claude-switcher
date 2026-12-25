@@ -13,6 +13,7 @@ import contextlib
 import fcntl
 import json
 import os
+import re
 import shutil
 import ssl
 import subprocess
@@ -69,6 +70,12 @@ def save(path, data):
     os.replace(tmp, path)
 
 
+def cwd_owner(cwd):
+    """Account whose scratch workspace this path belongs to, when it names one."""
+    match = re.search(r"scratch-workspaces/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:/|$)", cwd or "")
+    return match.group(1) if match else None
+
+
 def owner_of(copies):
     """Account where the chat was created: copies lack private fields, the original has them."""
     score = {}
@@ -104,6 +111,10 @@ def sync(dirs, state_dir, dry):
                 newest[file.name] = data
 
     owners.update({name: who for name, copies in found.items() if (who := owner_of(copies))})
+    for name, data in newest.items():
+        hint = cwd_owner(data.get("cwd"))
+        if hint:
+            owners[name] = hint
     added = updated = waiting = 0
     backup = state_dir / "backup" / time.strftime("%Y%m%d")
     for data_dir, folder in folders:
@@ -383,7 +394,7 @@ def find_chat(dirs, state_dir, session):
         for file in (data_dir / "claude-code-sessions").glob("*/*/local_*.json"):
             data = load(file)
             if data and data.get("cliSessionId") == session:
-                return data, owners.get(file.name)
+                return data, cwd_owner(data.get("cwd")) or owners.get(file.name)
     return None, None
 
 
