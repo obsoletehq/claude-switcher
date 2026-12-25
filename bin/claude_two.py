@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Несколько аккаунтов Claude: лимиты, общие сессии Code и чат за счёт своего аккаунта.
+"""Multiple Claude accounts: limits, shared Code sessions, and chats billed to their own account.
 
-  claude_two.py status       какие аккаунты и сколько сессий
-  claude_two.py login        войти в ещё один аккаунт (отдельная папка входа)
-  claude_two.py chat <id>    продолжить чат в терминале за счёт его аккаунта
-  claude_two.py sync         сделать сессии видимыми во всех аккаунтах
+  claude_two.py status       list accounts and session counts
+  claude_two.py login        sign in to another account (separate login folder)
+  claude_two.py chat <id>    resume a chat in the terminal on its account
+  claude_two.py sync         make sessions visible in every account
 
-Токены не читаются: вход делает сам Claude. Чаты не удаляются.
+Each account signs in through Claude; chats are never deleted.
 """
 import argparse
 import contextlib
@@ -24,17 +24,17 @@ from pathlib import Path
 
 SUPPORT = Path.home() / "Library/Application Support"
 APP = "/Applications/Claude.app/Contents/MacOS/Claude"
-LOGINS = Path.home() / ".claude-accounts"  # по папке входа на аккаунт
+LOGINS = Path.home() / ".claude-accounts"  # one login folder per account
 KEYCHAIN = "Claude Code-credentials"
 OAUTH_URL = "https://platform.claude.com/v1/oauth/token"
 OAUTH_CLIENT = "9d1c250a-e61b-44d9-88ed-5944d1962f5e"
-TOKEN_MARGIN = 60_000  # мс: обновляем токен чуть заранее
-# Поля, привязанные к конкретному аккаунту: в чужой аккаунт не переносим.
+TOKEN_MARGIN = 60_000  # ms: refresh the token slightly early
+# Fields tied to one account: never copy them into another account.
 PRIVATE = ("bridgeSessionIds", "remoteMcpServersConfig", "connectorKeyHolders")
 
 
 def running(data_dir, main_dir):
-    """Открыт ли Claude с этой папкой данных."""
+    """Whether Claude is open with this data folder."""
     out = subprocess.run(["ps", "-axww", "-o", "command="],
                          capture_output=True, text=True, check=True).stdout
     for line in out.splitlines():
@@ -49,7 +49,7 @@ def running(data_dir, main_dir):
 
 
 def account_folders(data_dir, known=()):
-    """Папки <аккаунт>/<организация>, где есть сессии, или известные по другому профилю."""
+    """Folders <account>/<organization> with sessions, or known from another profile."""
     root = data_dir / "claude-code-sessions"
     return sorted(p for p in root.glob("*/*") if p.is_dir()
                   and (any(p.glob("local_*.json")) or p.relative_to(root) in known))
@@ -70,7 +70,7 @@ def save(path, data):
 
 
 def owner_of(copies):
-    """Аккаунт, в котором чат создан: в копиях нет личных полей, в оригинале есть."""
+    """Account where the chat was created: copies lack private fields, the original has them."""
     score = {}
     for uuid, data in copies:
         score[uuid] = max(score.get(uuid, 0), sum(key in data for key in PRIVATE))
@@ -88,7 +88,7 @@ def sync(dirs, state_dir, dry):
     known |= {Path(uuid, acc["org"]) for uuid, acc in accounts(dirs, state_dir).items() if acc.get("org")}
     folders = [(d, f) for d in dirs for f in account_folders(d, known)]
     state_file = state_dir / "state.json"
-    seen = set(load(state_file) or [])  # "папка|файл", где копия уже была
+    seen = set(load(state_file) or [])  # "folder|file" where a copy already existed
     owners = load(state_dir / "owners.json") or {}
     found = {}
     newest = {}
@@ -107,7 +107,7 @@ def sync(dirs, state_dir, dry):
     added = updated = waiting = 0
     backup = state_dir / "backup" / time.strftime("%Y%m%d")
     for data_dir, folder in folders:
-        # Открытое приложение держит в памяти только папку текущего аккаунта.
+        # The open app keeps only the current account folder in memory.
         busy = folder.parent.name == profile_account(data_dir) and running(data_dir, main_dir)
         for name, source in newest.items():
             target = folder / name
@@ -117,12 +117,12 @@ def sync(dirs, state_dir, dry):
                 seen.add(key)
                 if current is None or source.get("lastActivityAt", 0) <= current.get("lastActivityAt", 0):
                     continue
-                if busy:  # открытое приложение всё равно перезапишет файл
+                if busy:  # the open app would overwrite the file anyway
                     waiting += 1
                     continue
                 updated += 1
             else:
-                if key in seen:  # здесь сессию удалили: не воскрешаем
+                if key in seen:  # the session was deleted here: do not bring it back
                     continue
                 added += 1
             if dry:
@@ -132,7 +132,7 @@ def sync(dirs, state_dir, dry):
                 merged.update({k: current[k] for k in PRIVATE if k in current})
                 saved = backup / folder.relative_to(data_dir.parent)
                 saved.mkdir(parents=True, exist_ok=True)
-                if not (saved / name).exists():  # одна копия в день на файл
+                if not (saved / name).exists():  # one backup per day per file
                     shutil.copy2(target, saved / name)
             save(target, merged)
             seen.add(key)
@@ -141,13 +141,13 @@ def sync(dirs, state_dir, dry):
         state_dir.mkdir(parents=True, exist_ok=True)
         save(state_file, sorted(seen))
         save(state_dir / "owners.json", owners)
-    print(f"{'Будет ' if dry else ''}добавлено: {added}, обновлено: {updated}")
+    print(f"{'Would add' if dry else 'Added'}: {added}, updated: {updated}")
     if waiting:
-        print(f"Отложено {waiting}: закрой Claude (Cmd+Q) и запусти sync ещё раз.")
+        print(f"Deferred {waiting}: quit Claude (Cmd+Q) and run sync again.")
 
 
 def auto_sync(dirs, state_dir):
-    """Тихая синхронизация из мода; если её уже делает другой чат, пропускаем."""
+    """Silent sync from the mod; skip if another chat is already syncing."""
     state_dir.mkdir(parents=True, exist_ok=True)
     path = state_dir / "sync.lock"
     with open(path, "a") as lock:
@@ -155,7 +155,7 @@ def auto_sync(dirs, state_dir):
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             return
-        # Открытых чатов может быть много: хватает одной синхронизации на всех.
+        # Many chats may be open: one sync is enough for all of them.
         if 0 <= time.time() - path.stat().st_mtime < 3:
             return
         os.utime(path)
@@ -165,18 +165,18 @@ def auto_sync(dirs, state_dir):
 
 def status(dirs):
     for data_dir in dirs:
-        state = "открыт" if running(data_dir, dirs[0]) else "закрыт"
+        state = "open" if running(data_dir, dirs[0]) else "closed"
         print(f"{data_dir.name} ({state})")
         folders = account_folders(data_dir)
         if not folders:
-            print("  сессий Code пока нет")
+            print("  no Code sessions yet")
         for folder in folders:
             count = len(list(folder.glob("local_*.json")))
-            print(f"  аккаунт {folder.parent.name[:8]}: сессий {count}")
+            print(f"  account {folder.parent.name[:8]}: {count} sessions")
 
 
 def org_samples(dirs):
-    """Последние проценты по организациям из локальной истории лимитов Claude."""
+    """Latest percentages per organization from Claude's local limit history."""
     last = {}
     for data_dir in dirs:
         for row in (load(data_dir / "plan-usage-history.json") or {}).get("samples", []):
@@ -194,7 +194,7 @@ def left(reset, now):
 
 
 def limit_window(percent, seen, saved, length, now):
-    """Окно лимита: берём свежее из двух источников, после сброса считаем нулём."""
+    """Limit window: take the freshest of two sources; after reset count as zero."""
     reset = (saved or {}).get("reset")
     if saved and (percent is None or saved["at"] >= seen):
         percent, seen = saved["percent"], saved["at"]
@@ -206,7 +206,7 @@ def limit_window(percent, seen, saved, length, now):
 
 
 def host_profile(dirs):
-    """Профиль окна Claude, внутри которого запущен этот чат."""
+    """Claude window profile this chat is running inside."""
     pid = os.getpid()
     while pid > 1:
         out = subprocess.run(["ps", "-ww", "-o", "ppid=,command=", "-p", str(pid)],
@@ -235,7 +235,7 @@ def profile_account(data_dir):
 
 
 def logins():
-    """Папки входа терминального Claude: {аккаунт: (папка, почта, организация)}."""
+    """Terminal Claude login folders: {account: (folder, email, organization)}."""
     found = {}
     homes = [Path.home() / ".claude", *sorted(LOGINS.glob("*"))]
     for home in homes:
@@ -265,7 +265,7 @@ def keychain_write(data):
 
 
 def credential_store(home, uuid):
-    """Где лежит вход этого аккаунта: файл папки или связка ключей macOS."""
+    """Where this account's login lives: a folder file or the macOS keychain."""
     file = home / ".credentials.json"
     data = load(file)
     if data is not None:
@@ -302,13 +302,13 @@ def refresh_oauth(refresh_token):
 
 
 def token(dirs, state_dir, uuid):
-    """Свежий access token аккаунта для подмены входа в его чатах."""
+    """Fresh access token for the account, used to swap the login in its chats."""
     who = logins().get(uuid)
     if not who:
-        sys.exit("Для этого аккаунта нет отдельного входа в терминале.")
+        sys.exit("This account has no separate terminal login.")
     creds, save = credential_store(who[0], uuid)
     if creds is None:
-        sys.exit("Вход аккаунта не найден.")
+        sys.exit("Account login not found.")
     state_dir.mkdir(parents=True, exist_ok=True)
     with open(state_dir / "oauth.lock", "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -321,14 +321,14 @@ def token(dirs, state_dir, uuid):
             print(json.dumps({"token": oauth["accessToken"], "expiresAt": oauth["expiresAt"]}))
             return
         if not oauth.get("refreshToken"):
-            sys.exit("Срок входа истёк, а обновить его нечем.")
+            sys.exit("Login expired and has no refresh token.")
         try:
             fresh = refresh_oauth(oauth["refreshToken"])
         except Exception as error:
-            sys.exit(f"Не удалось обновить вход: {error}")
+            sys.exit(f"Could not refresh the login: {error}")
         access = fresh.get("access_token")
         if not access:
-            sys.exit("Сервер не выдал новый токен.")
+            sys.exit("The server returned no new token.")
         oauth["accessToken"] = access
         if fresh.get("refresh_token"):
             oauth["refreshToken"] = fresh["refresh_token"]
@@ -345,7 +345,7 @@ def token(dirs, state_dir, uuid):
 
 
 def accounts(dirs, state_dir):
-    """Все известные аккаунты; новые добавляются сами."""
+    """All known accounts; new ones are added automatically."""
     known = load(state_dir / "accounts.json") or {}
     before = json.dumps(known, sort_keys=True)
     for uuid, (_, email, org) in logins().items():
@@ -355,7 +355,7 @@ def accounts(dirs, state_dir):
         config = load(data_dir / "config.json") or {}
         if config.get("lastKnownAccountUuid"):
             acc = known.setdefault(config["lastKnownAccountUuid"], {"email": None, "org": None})
-            # Почту приложение не хранит: она появится после входа в терминале.
+            # The app does not store the email: it appears after a terminal login.
             if data_dir == active(dirs):
                 acc["org"] = acc["org"] or config.get("lastActiveOrgUuid")
     if json.dumps(known, sort_keys=True) != before:
@@ -365,19 +365,19 @@ def accounts(dirs, state_dir):
 
 
 def short_name(uuid, acc):
-    name = acc["email"].split("@")[0] if acc.get("email") else f"аккаунт {uuid[:4]}"
+    name = acc["email"].split("@")[0] if acc.get("email") else f"account {uuid[:4]}"
     return name if len(name) <= 14 else name[:13] + "…"
 
 
 def cli_account():
-    """Аккаунт терминального Claude, из которого запущен скрипт."""
+    """Account of the terminal Claude that launched this script."""
     home = os.environ.get("CLAUDE_CONFIG_DIR")
     file = Path(home) / ".claude.json" if home else Path.home() / ".claude.json"
     return ((load(file) or {}).get("oauthAccount") or {}).get("accountUuid")
 
 
 def find_chat(dirs, state_dir, session):
-    """Запись чата по id его истории и аккаунт, в котором он создан."""
+    """Chat record by its history id, and the account where it was created."""
     owners = load(state_dir / "owners.json") or {}
     for data_dir in dirs:
         for file in (data_dir / "claude-code-sessions").glob("*/*/local_*.json"):
@@ -388,7 +388,7 @@ def find_chat(dirs, state_dir, session):
 
 
 def is_filed(data_dir, account, session_id):
-    """Лежит ли чат уже в какой-то папке боковой панели, в том числе в личной."""
+    """Whether the chat already sits in a sidebar folder, including a private one."""
     prefs = (load(data_dir / "claude_desktop_config.json") or {}).get("preferences", {})
     scopes = prefs.get("epitaxyPrefs", {}).get("dframe-group-scopes", {})
     return any(f"code:{session_id}" in view.get("assignments", {})
@@ -396,7 +396,7 @@ def is_filed(data_dir, account, session_id):
 
 
 def clean_env(home):
-    """Окружение без входа, который приложение передаёт своим чатам."""
+    """Environment without the login the app passes to its chats."""
     env = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "ANTHROPIC"))}
     if home != Path.home() / ".claude":
         env["CLAUDE_CONFIG_DIR"] = str(home)
@@ -404,49 +404,49 @@ def clean_env(home):
 
 
 def login(state_dir):
-    """Войти в ещё один аккаунт в его собственной папке. Остальные входы не меняются."""
+    """Sign in to another account in its own folder. Other logins stay untouched."""
     state_dir.mkdir(parents=True, exist_ok=True)
     lock = open(state_dir / "login.lock", "a")
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
-        sys.exit("Вход уже идёт — заверши его в браузере.")
+        sys.exit("A sign-in is already in progress — finish it in the browser.")
     number = 1
     while (LOGINS / str(number) / ".claude.json").exists() and \
             ((load(LOGINS / str(number) / ".claude.json") or {}).get("oauthAccount")):
         number += 1
     home = LOGINS / str(number)
     home.mkdir(parents=True, exist_ok=True, mode=0o700)
-    for shared in ("projects", "skills"):  # общая история чатов и плашка
+    for shared in ("projects", "skills"):  # shared chat history and the mod
         link = home / shared
         if not link.exists() and not link.is_symlink():
             link.symlink_to(Path.home() / ".claude" / shared)
-    print("Сейчас откроется браузер. Войди в нужный аккаунт.", flush=True)
+    print("Opening the browser. Sign in to the account you want.", flush=True)
     subprocess.run(["claude", "auth", "login"], env=clean_env(home))
     who = (load(home / ".claude.json") or {}).get("oauthAccount") or {}
     if not who.get("accountUuid"):
-        sys.exit("Вход не завершён.")
-    print(f"Готово: {who.get('emailAddress')}", flush=True)
+        sys.exit("Sign-in was not completed.")
+    print(f"Done: {who.get('emailAddress')}", flush=True)
     return who["accountUuid"]
 
 
 def chat(dirs, state_dir, session):
-    """Продолжить чат в терминале за счёт аккаунта, в котором он создан."""
+    """Resume a chat in the terminal on the account where it was created."""
     data, owner = find_chat(dirs, state_dir, session)
     if data is None:
-        sys.exit("Такого чата нет.")
+        sys.exit("No such chat.")
     if owner is None:
-        sys.exit("Не удалось понять, в каком аккаунте создан этот чат.")
+        sys.exit("Could not tell which account created this chat.")
     history = next((Path.home() / ".claude/projects").glob(f"*/{session}.jsonl"), None)
     if history is None:
-        sys.exit("История этого чата не найдена.")
+        sys.exit("This chat's history was not found.")
     name = short_name(owner, accounts(dirs, state_dir).get(owner, {}))
     if owner not in logins():
-        print(f"Чат создан в {name}, а в терминале ты в него ещё не входил.", flush=True)
+        print(f"This chat belongs to {name}, but you have not signed in to it in the terminal yet.", flush=True)
         entered = login(state_dir)
         accounts(dirs, state_dir)
         if entered != owner:
-            sys.exit(f"Это другой аккаунт, не {name}. Запусти команду ещё раз и выбери нужный.")
+            sys.exit(f"That is a different account, not {name}. Run the command again and pick the right one.")
     home, email, _ = logins()[owner]
     env = clean_env(home)
     out = subprocess.run(["claude", "auth", "status"], capture_output=True, text=True, env=env).stdout
@@ -455,10 +455,10 @@ def chat(dirs, state_dir, session):
     except ValueError:
         now_in = None
     if now_in != email:
-        sys.exit(f"Чат создан в {email}, а вход там сейчас: {now_in}. Не запускаю.")
+        sys.exit(f"This chat belongs to {email}, but the current login is {now_in}. Not starting.")
     if time.time() - history.stat().st_mtime < 20:
-        sys.exit("Чат сейчас отвечает в приложении. Дождись конца ответа и повтори.")
-    print(f"«{data.get('title', '')}» продолжается за счёт {email}", flush=True)
+        sys.exit("The chat is answering in the app right now. Wait for the reply to finish and try again.")
+    print(f"\"{data.get('title', '')}\" continues on {email}", flush=True)
     os.chdir(data["cwd"])
     os.execvpe("claude", ["claude", "--resume", session], env)
 
@@ -476,7 +476,7 @@ def info(dirs, state_dir, session=None, is_cli=False):
             "id": uuid, "name": short_name(uuid, acc), "isCurrent": uuid == me,
             "five": limit_window(row["u"].get("fh"), seen, saved.get("five_hour"), 5 * 3600, now),
             "seven": limit_window(row["u"].get("sd"), seen, saved.get("seven_day"), 7 * 86400, now)})
-    result.sort(key=lambda a: not a["isCurrent"])  # текущий первым
+    result.sort(key=lambda a: not a["isCurrent"])  # current first
     data, owner = find_chat(dirs, state_dir, session) if session else (None, None)
     can_swap = bool(owner and owner != me and owner in logins())
     foreign = None
@@ -489,7 +489,7 @@ def info(dirs, state_dir, session=None, is_cli=False):
 
 
 def record(dirs, state_dir, text, session=None, is_cli=False):
-    """Лимиты аккаунта, который платит за этот чат, со временем сброса."""
+    """Limits of the account paying for this chat, with reset times."""
     uuid = cli_account() if is_cli else profile_account(active(dirs))
     data, owner = find_chat(dirs, state_dir, session) if session else (None, None)
     if owner and owner != uuid and owner in logins():
@@ -510,12 +510,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("command", choices=["status", "sync", "info", "chat", "login", "token"])
-    parser.add_argument("--sync", action="store_true", help="вместе с info синхронизировать сессии")
-    parser.add_argument("--limits", help="JSON с лимитами текущего аккаунта")
-    parser.add_argument("target", nargs="?", help="id истории чата")
-    parser.add_argument("--session", help="id истории текущего чата")
-    parser.add_argument("--cli", action="store_true", help="чат идёт в терминале, а не в приложении")
-    parser.add_argument("--detach", action="store_true", help="начать вход в фоне и сразу вернуться")
+    parser.add_argument("--sync", action="store_true", help="sync sessions together with info")
+    parser.add_argument("--limits", help="JSON with the current account's limits")
+    parser.add_argument("target", nargs="?", help="chat history id")
+    parser.add_argument("--session", help="chat history id of the current chat")
+    parser.add_argument("--cli", action="store_true", help="the chat runs in the terminal, not the app")
+    parser.add_argument("--detach", action="store_true", help="start the sign-in in the background and return at once")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--main", type=Path, default=SUPPORT / "Claude")
     parser.add_argument("--second", type=Path, default=SUPPORT / "Claude-second")
@@ -547,7 +547,7 @@ def main():
         return
     if args.command == "token":
         if not args.target:
-            sys.exit("Укажи аккаунт.")
+            sys.exit("Specify an account.")
         token(dirs, args.state, args.target)
         return
     if args.command == "chat":

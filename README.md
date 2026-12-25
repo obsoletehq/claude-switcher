@@ -1,45 +1,45 @@
 # claude-switcher
 
-Мод для Claude Code: показывает все аккаунты Claude и их лимиты над полем ввода, а чаты автоматически тратят лимиты того аккаунта, в котором они созданы.
+A Claude Code mod that shows every Claude account and its limits above the prompt, and automatically charges each chat to the account that created it.
 
-## Что умеет
+## Features
 
-- Плашка со всеми известными аккаунтами, процентами 5-часового и недельного лимитов.
-- Точкой и жирным выделен аккаунт, который реально платит за открытый чат.
-- Подмена входа на уровне запроса: в чате другого аккаунта мод подставляет его OAuth-токен в `Authorization`, не меняя вход приложения.
-- Токен берётся из входа Claude Code и автоматически обновляется.
-- Кнопка `+` в плашке запускает вход в новый аккаунт через браузер.
-- Чаты синхронизируются между папками аккаунтов.
+- A bar with every known account and its 5-hour and 7-day limit percentages.
+- The account actually paying for the open chat is marked with a dot and bold text.
+- Per-request sign-in swap: in a chat owned by another account, the mod replaces the `Authorization` header with that account's OAuth token without changing the app login.
+- Tokens come from the Claude Code sign-in and refresh automatically.
+- A `+` button in the bar starts a browser sign-in for a new account.
+- Chats are synced between account folders.
 
-## Установка
+## Install
 
-Скопируй папку мода в:
+Copy the mod folder to:
 
 ```bash
 ~/.claude/skills/account-switcher
 ```
 
-Мод запускается сам в каждом чате Claude Code. Для терминала:
+The mod loads automatically in every Claude Code chat. To add a terminal sign-in:
 
 ```bash
 python3 ~/.claude/skills/account-switcher/bin/claude_two.py login
 ```
 
-Команда откроет браузер и добавит аккаунт. То же самое можно сделать кнопкой `+` в плашке.
+It opens the browser and adds the account. The `+` button in the bar does the same.
 
-Путь к `claude_two.py` прописан в `hooks/register.tsx` (`const TOOL = ...`) — если ставишь мод в другую папку, поправь его.
+The path to `claude_two.py` is hardcoded in `hooks/register.tsx` (`const TOOL = ...`): if you install the mod in another folder, update it.
 
-## Команды
+## Commands
 
 ```bash
-python3 ~/.claude/skills/account-switcher/bin/claude_two.py status   # аккаунты и чаты
-python3 ~/.claude/skills/account-switcher/bin/claude_two.py sync     # синхронизировать чаты
-python3 ~/.claude/skills/account-switcher/bin/claude_two.py login    # добавить аккаунт
+python3 ~/.claude/skills/account-switcher/bin/claude_two.py status   # accounts and chats
+python3 ~/.claude/skills/account-switcher/bin/claude_two.py sync     # sync chats
+python3 ~/.claude/skills/account-switcher/bin/claude_two.py login    # add an account
 ```
 
-Данные мода (аккаунты, владельцы чатов, лимиты) лежат в `~/Library/Application Support/claude-two`.
+Mod data (accounts, chat owners, limits) lives in `~/Library/Application Support/claude-two`.
 
-## Проверка
+## Checks
 
 ```bash
 claude plugin validate ~/.claude/skills/account-switcher

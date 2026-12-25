@@ -135,10 +135,10 @@ export const register: Register = on => {
       try {
         const { exitCode } = await $.process.run([...PYTHON, 'login', '--detach'])
         $.ui.toast(exitCode === 0
-          ? 'Откроется браузер — войди в нужный аккаунт.'
-          : 'Не удалось запустить вход.')
+          ? 'The browser will open — sign in to the account you want.'
+          : 'Could not start the sign-in.')
       } catch {
-        $.ui.toast('Не удалось запустить вход.')
+        $.ui.toast('Could not start the sign-in.')
       }
       await refresh($)
     }

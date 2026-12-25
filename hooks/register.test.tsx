@@ -92,7 +92,7 @@ test('draws both accounts, folds, and offers no switching', async ($, on) => {
   const ui: any = await $.ui.mount({
     plugin: 'account-switcher', component: 'AbovePrompt', surface: 'desktop', props: { hasSurvey: false, bodyColumns: 100 },
   } as never)
-  expect((await ui.find({ type: 'Text', text: /Чат от/, in: 'bar' }))?.text).toBe(undefined)
+  expect((await ui.find({ type: 'Text', text: /Chat from/, in: 'bar' }))?.text).toBe(undefined)
   const before = ran.length
   await ui.pointer({ type: 'down', x: 40, y: 0, button: 'left' })
   await ui.pointer({ type: 'down', x: 40, y: 0, button: 'left' })
