@@ -9,6 +9,7 @@ const TOOL = '/Users/user/.claude/skills/account-switcher/bin/claude_two.py'
 const PYTHON = ['/usr/bin/env', 'python3', TOOL]
 
 let isCli = false
+let isDisabled = false
 let attempts = 0
 let ownerId: string | null = null
 let meId: string | null = null
@@ -60,6 +61,12 @@ async function ownerToken($: EngineInterface, id: string): Promise<string | null
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     isCli = e.surface === 'terminal'
+    try {
+      isDisabled = (await $.env.get('ACCOUNT_SWITCHER_DISABLE')) === '1'
+    } catch {
+      isDisabled = false
+    }
+    if (isDisabled) return next(e)
     const folded = (await $.store.get('isFolded')) !== false
     await update($, isFolded, () => folded)
     await refresh($)
@@ -69,12 +76,14 @@ export const register: Register = on => {
   })
 
   on('turn.complete', async ($, e, next) => {
+    if (isDisabled) return next(e)
     await refresh($)
 
     return next(e)
   })
 
   on('http.fetch', async ($, e, next) => {
+    if (isDisabled) return next(e)
     const isModel = next.origin.plugin === 'engine' && e.url.startsWith('https://api.anthropic.com/v1/messages')
     if (!isModel || !ownerId || ownerId === meId) return next(e)
     let token: string | null = null
@@ -96,12 +105,14 @@ export const register: Register = on => {
   })
 
   on('session.measure', async ($, e, next) => {
+    if (isDisabled) return next(e)
     if (e.changed.includes('rateLimits')) await refresh($, e.rateLimits)
 
     return next(e)
   })
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
+    if (isDisabled) return next(e)
     const now = await read($, info)
 
     const canDraw = e.surface === 'desktop' || e.surface === 'terminal'
@@ -123,6 +134,7 @@ export const register: Register = on => {
   })
 
   on('ui.message', { element: 'bar' }, async ($, e, next) => {
+    if (isDisabled) return next(e)
     const data = e.data as { toggle?: unknown; add?: unknown } | null
 
     if (data?.toggle === true) {

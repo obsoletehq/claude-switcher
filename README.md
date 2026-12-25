@@ -45,3 +45,7 @@ Mod data (accounts, chat owners, limits) lives in `~/Library/Application Support
 claude plugin validate ~/.claude/skills/account-switcher
 claude plugin test ~/.claude/skills/account-switcher
 ```
+
+## Two windows: modded and plain
+
+Set `ACCOUNT_SWITCHER_DISABLE=1` in the environment to make the mod skip a session. A `Claude Plain.app` launcher in `~/Applications` starts a second instance with its own profile (`Claude-second`) and the mod disabled, so you can keep one ordinary Claude window beside the modded one.
