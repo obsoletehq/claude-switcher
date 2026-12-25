@@ -23,7 +23,7 @@ test('draws both accounts, folds, and offers no switching', async ($, on) => {
   on('session.id', () => ({ value: 'chat-id' }) as never)
   on('ui.toast', () => ({ value: undefined }) as never)
   on('turn.complete', (() => ({})) as never)
-  const stored = new Map<string, unknown>()
+  const stored = new Map<string, unknown>([['isFolded', false]])
   on('store.get', (_, e) => ({ value: stored.get(e.key) }) as never)
   on('store.set', (_, e) => {
     stored.set(e.key, e.value)

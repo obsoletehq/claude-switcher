@@ -4,7 +4,7 @@ import type { Elements, EngineInterface, Register, SessionRateLimit } from 'clau
 import type { Info } from '../types'
 
 const info = atom({ plugin: 'account-switcher', key: 'info' } as const, null)
-const isFolded = atom({ plugin: 'account-switcher', key: 'isFolded' } as const, false)
+const isFolded = atom({ plugin: 'account-switcher', key: 'isFolded' } as const, true)
 const TOOL = '/Users/user/.claude/skills/account-switcher/bin/claude_two.py'
 const PYTHON = ['/usr/bin/env', 'python3', TOOL]
 
@@ -60,7 +60,7 @@ async function ownerToken($: EngineInterface, id: string): Promise<string | null
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     isCli = e.surface === 'terminal'
-    const folded = (await $.store.get('isFolded')) === true
+    const folded = (await $.store.get('isFolded')) !== false
     await update($, isFolded, () => folded)
     await refresh($)
     $.clock.every(5_000, () => refresh($))
