@@ -2,6 +2,8 @@
 
 A Claude Code mod that shows every Claude account and its limits above the prompt, and automatically charges each chat to the account that created it.
 
+<img width="1344" height="336" alt="obsolete-banner2" src="https://github.com/user-attachments/assets/970f484d-d502-4449-b000-8c01f7f1fe55" />
+
 ## Features
 
 - A bar with every known account and its 5-hour and 7-day limit percentages.
